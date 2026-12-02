@@ -112,7 +112,7 @@ local function _record_candidate(winners, best, player, assets)
   return best, winners
 end
 
-local function _apply_asset_winners(game, alive)
+local function _apply_asset_winners(game, alive, message)
   if #alive == 0 then
     return _apply_winners(game, {}, "游戏结束，无人生还")
   end
@@ -121,11 +121,27 @@ local function _apply_asset_winners(game, alive)
   for _, player in ipairs(alive) do
     best, winners = _record_candidate(winners, best, player, _total_assets(game, player))
   end
-  return _apply_winners(game, winners, "游戏结束，时间到，胜者:")
+  return _apply_winners(game, winners, message)
 end
 
 -- tick 层的门卫谓词:时钟没到点不必每帧跑完整 check_victory(省掉每帧 alive_players 分配)。
 M.game_time_reached = _game_time_reached
+
+local function _has_human(players)
+  if players == nil then
+    return false
+  end
+  for _, player in ipairs(players) do
+    if player.is_ai ~= true then
+      return true
+    end
+  end
+  return false
+end
+
+local function _all_humans_eliminated(game, alive)
+  return _has_human(game.players) and not _has_human(alive)
+end
 
 local function _victory_by_alive_count(game, alive)
   if #alive == 1 then
@@ -140,10 +156,13 @@ function M.check_victory(self)
   end
   local alive = self:alive_players()
   if _game_time_reached(self) or _turn_limit_reached(self) then
-    return _apply_asset_winners(self, alive)
+    return _apply_asset_winners(self, alive, "游戏结束，时间到，胜者:")
   end
   if #alive <= 1 then
     return _victory_by_alive_count(self, alive)
+  end
+  if _all_humans_eliminated(self, alive) then
+    return _apply_asset_winners(self, alive, "游戏结束，胜者:")
   end
   return false
 end

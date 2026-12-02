@@ -254,5 +254,144 @@ end)
 
 end
 
+do
+local support = require("test.support.shared_support")
+local endgame = require("src.rules.endgame")
+local control = require("src.player.control")
+local monopoly_event = require("src.foundation.events")
+
+local function _capture_finished_and_check(game)
+  local captured = nil
+  local result = nil
+  support.with_patches({
+    {
+      target = monopoly_event,
+      key = "emit",
+      value = function(event_name, payload)
+        if event_name == monopoly_event.game.finished then
+          captured = payload
+        end
+      end,
+    },
+  }, function()
+    result = game:check_victory()
+  end)
+  return result, captured
+end
+
+it("test_all_humans_eliminated_ends_match_and_picks_richest_surviving_ai", function()
+  local game = support.new_game({
+    players = { "人类", "AI甲", "AI乙", "AI丙" },
+    ai = { [2] = true, [3] = true, [4] = true },
+    install_ui_port = false,
+  })
+  local human, ai1, ai2, ai3 = game.players[1], game.players[2], game.players[3], game.players[4]
+  game:set_player_cash(ai1, 800)
+  game:set_player_cash(ai2, 1500)
+  game:set_player_cash(ai3, 600)
+
+  endgame.eliminate(game, human, { reason = "人类破产出局" })
+  local result, finished = _capture_finished_and_check(game)
+
+  luassert.is_true(result)
+  luassert.is_true(game.finished)
+  luassert.are.equal(ai2, game.winner)
+  luassert.are.equal(1, #game.winners)
+  luassert.are.equal("AI乙", game.winner_names)
+  luassert.is_not_nil(finished)
+  luassert.is_true(finished.winner_ids[ai2.id])
+  luassert.is_nil(finished.winner_ids[human.id])
+  luassert.are.equal("游戏结束，胜者:", finished.message)
+end)
+
+it("test_all_humans_eliminated_with_tied_ais_keeps_all_tied_winners", function()
+  local game = support.new_game({
+    players = { "人类", "AI甲", "AI乙", "AI丙" },
+    ai = { [2] = true, [3] = true, [4] = true },
+    install_ui_port = false,
+  })
+  local human, ai1, ai2, ai3 = game.players[1], game.players[2], game.players[3], game.players[4]
+  game:set_player_cash(ai1, 1500)
+  game:set_player_cash(ai2, 1500)
+  game:set_player_cash(ai3, 600)
+
+  endgame.eliminate(game, human, { reason = "人类破产出局" })
+  local result, finished = _capture_finished_and_check(game)
+
+  luassert.is_true(result)
+  luassert.is_true(game.finished)
+  luassert.is_nil(game.winner)
+  luassert.are.equal(2, #game.winners)
+  luassert.are.equal("AI甲、AI乙", game.winner_names)
+  luassert.is_not_nil(finished)
+  luassert.is_true(finished.winner_ids[ai1.id])
+  luassert.is_true(finished.winner_ids[ai2.id])
+  luassert.is_nil(finished.winner_ids[human.id])
+end)
+
+it("test_partial_human_elimination_keeps_match_running_until_last_human_falls", function()
+  local game = support.new_game({
+    players = { "真人甲", "真人乙", "AI甲", "AI乙" },
+    ai = { [3] = true, [4] = true },
+    install_ui_port = false,
+  })
+  local h1, h2, ai1, ai2 = game.players[1], game.players[2], game.players[3], game.players[4]
+  game:set_player_cash(ai1, 900)
+  game:set_player_cash(ai2, 1200)
+
+  endgame.eliminate(game, h1, { reason = "真人甲破产" })
+  local mid_result, mid_finished = _capture_finished_and_check(game)
+  luassert.is_false(mid_result)
+  luassert.is_false(game.finished)
+  luassert.is_nil(mid_finished)
+
+  endgame.eliminate(game, h2, { reason = "真人乙破产" })
+  local end_result, end_finished = _capture_finished_and_check(game)
+  luassert.is_true(end_result)
+  luassert.is_true(game.finished)
+  luassert.are.equal(ai2, game.winner)
+  luassert.is_not_nil(end_finished)
+  luassert.is_true(end_finished.winner_ids[ai2.id])
+end)
+
+it("test_delegated_surviving_human_does_not_trigger_no_human_endgame", function()
+  local game = support.new_game({
+    players = { "人类", "AI甲", "AI乙" },
+    ai = { [2] = true, [3] = true },
+    install_ui_port = false,
+  })
+  local human = game.players[1]
+
+  control.toggle_manual_delegation(human)
+  local manual_result = game:check_victory()
+  luassert.is_false(manual_result)
+  luassert.is_false(game.finished)
+
+  control.toggle_manual_delegation(human)
+  control.enable_afk_delegation(human)
+  local afk_result = game:check_victory()
+  luassert.is_false(afk_result)
+  luassert.is_false(game.finished)
+end)
+
+it("test_all_ai_match_does_not_end_early_when_multiple_ais_survive", function()
+  local game = support.new_game({
+    players = { "AI甲", "AI乙", "AI丙" },
+    ai = { [1] = true, [2] = true, [3] = true },
+    install_ui_port = false,
+  })
+
+  local initial_result = game:check_victory()
+  luassert.is_false(initial_result)
+  luassert.is_false(game.finished)
+
+  endgame.eliminate(game, game.players[1], { reason = "AI甲破产" })
+  local after_one_result = game:check_victory()
+  luassert.is_false(after_one_result)
+  luassert.is_false(game.finished)
+end)
+
+end
+
 
 end)
